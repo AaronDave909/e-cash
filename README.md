@@ -120,6 +120,39 @@ placeholders. It cannot be imported in one click. The authoritative guide is
 [`workflow_setup.md`](datadog/workflow_setup.md), and the human-readable runbook is
 [`playbooks/rb-partner-gateway-reset.yaml`](playbooks/rb-partner-gateway-reset.yaml).
 
+### Workflow version control
+
+Git is the source of truth for the workflows listed in [`datadog/workflows.json`](datadog/workflows.json). Two GitHub
+Actions keep Datadog in sync, so nobody has to run commands:
+
+- **Deploy Datadog workflows** runs on every merge to `main` that changes a `datadog/*.json` file. It pushes only the
+  workflows whose files changed. If a workflow was edited in the Datadog UI since the last repo version, it fails
+  instead of overwriting that edit.
+- **Snapshot Datadog workflows** runs daily and from **Actions > Snapshot Datadog workflows > Run workflow**. It pulls
+  the live workflows and opens (or updates) a `datadog-snapshot` PR when something was edited in the UI. Merging it
+  records the version in git without changing Datadog.
+
+To change a workflow, edit and test it in a UI draft, then run the snapshot and merge its PR, or edit the JSON in a PR
+directly. To roll back, revert the PR in GitHub. Version history is the file's **History** view in GitHub.
+
+One-time setup in the GitHub repo settings:
+
+1. **Secrets and variables > Actions > Secrets**: `DD_API_KEY`, and `DD_APP_KEY` with `workflows_read` and
+   `workflows_write`.
+2. **Secrets and variables > Actions > Variables**: `DD_SITE`, plus `DD_DATASTORE_ID` and the `DD_CONN_*` connection
+   IDs. The workflow files store these as `${VAR}` tokens.
+3. **Actions > General > Workflow permissions**: enable **Allow GitHub Actions to create and approve pull requests**.
+4. Copy each existing workflow's ID from its Datadog URL into `datadog/workflows.json`, merge, and run the snapshot
+   once to bring the live versions into the repo.
+
+The same script runs locally with the values from `.env`:
+
+```bash
+npm run workflows -- pull [name]   # live workflow -> datadog/*.json
+npm run workflows -- diff [name]   # repo vs live, exits 1 on drift
+npm run workflows -- push [name]   # repo -> live; creates the workflow when its id is empty
+```
+
 ## Demo runbook and verification criteria
 
 Before each rehearsal, select **Clear Local Tickets** in fault-ui. To make Run #1 a cache miss again, delete the
@@ -179,16 +212,17 @@ runner allowlist, and the structure of the Datadog artifacts.
 
 ```text
 docker-compose.yml        5 app containers + datadog-agent + private action runner (profile runner)
-.env.example              DD_API_KEY, DD_SITE
+.env.example              DD_API_KEY, DD_SITE, DD_APP_KEY and workflow IDs for scripts/workflows.mjs
+.github/workflows/        Datadog workflow deploy (on merge) and daily snapshot
 .devcontainer/            Codespaces: Node 20 + Docker-in-Docker, port 8080
 runner-config/            config.yaml.example (allowlist: com.datadoghq.http.request)
 services/shared/          logger.js, requestIdMiddleware.js, upstream.js
 services/<service>/       index.js, package.json, Dockerfile (built with context ./services)
 fault-ui/                 server.js (static + /api proxy), public/index.html
 datadog/                  monitors.json, event_correlation_spec.md, datastore_schema.md,
-                          workflow_setup.md, workflow_blueprint.json
+                          workflow_setup.md, workflow_blueprint.json, workflows.json (synced workflows)
 playbooks/                rb-partner-gateway-reset.yaml
-scripts/                  run-local.sh, smoke.mjs, check-static.mjs
+scripts/                  run-local.sh, smoke.mjs, check-static.mjs, workflows.mjs
 ```
 
 ## Out of scope

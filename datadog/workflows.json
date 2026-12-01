@@ -1,0 +1,18 @@
+{
+  "vars": [
+    "DD_DATASTORE_ID",
+    "DD_CONN_PARTNER_GATEWAY",
+    "DD_CONN_MOCK_JIRA",
+    "DD_CONN_JIRA_CLOUD"
+  ],
+  "workflows": {
+    "gcc-known-error-self-heal": {
+      "id": "",
+      "file": "datadog/self_heal_workflow.json"
+    },
+    "gcc-jira-sync": {
+      "id": "",
+      "file": "datadog/jira_sync_workflow.json"
+    }
+  }
+}

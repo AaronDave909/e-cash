@@ -7,7 +7,8 @@
     "local:start": "scripts/run-local.sh start",
     "local:stop": "scripts/run-local.sh stop",
     "smoke": "node scripts/smoke.mjs",
-    "check": "node scripts/check-static.mjs"
+    "check": "node scripts/check-static.mjs",
+    "workflows": "node scripts/workflows.mjs"
   },
   "devDependencies": { "yaml": "^2.6.1" }
 }

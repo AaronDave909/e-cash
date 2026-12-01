@@ -1,0 +1,42 @@
+name: Snapshot Datadog workflows
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 in UTC+8
+  workflow_dispatch:
+
+concurrency: datadog-workflows
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    env:
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_APP_KEY: ${{ secrets.DD_APP_KEY }}
+      DD_SITE: ${{ vars.DD_SITE }}
+      DD_DATASTORE_ID: ${{ vars.DD_DATASTORE_ID }}
+      DD_CONN_PARTNER_GATEWAY: ${{ vars.DD_CONN_PARTNER_GATEWAY }}
+      DD_CONN_MOCK_JIRA: ${{ vars.DD_CONN_MOCK_JIRA }}
+      DD_CONN_JIRA_CLOUD: ${{ vars.DD_CONN_JIRA_CLOUD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Pull live workflows from Datadog
+        run: node scripts/workflows.mjs pull
+      - name: Open or update the snapshot PR
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: datadog-snapshot
+          delete-branch: true
+          add-paths: datadog/*.json
+          commit-message: Snapshot Datadog workflow edits
+          title: Snapshot Datadog workflow edits
+          body: |
+            Workflows edited in the Datadog UI since the last snapshot. Merging records this version in git.
+            The deploy that runs after the merge sees the workflows are already live and changes nothing in Datadog.

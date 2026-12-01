@@ -1,0 +1,152 @@
+{
+  "name": "gcc-jira-sync",
+  "description": "Mirrors GCC work items to Jira Cloud project GCCOPS: creates a Bug when the work item opens, then adds the root cause from gcc_known_error_cache and moves the issue to Done when the work item closes. Runs beside gcc-known-error-self-heal and does not touch mock-jira.",
+  "tags": ["env:gcc-poc"],
+  "spec": {
+    "handle": "gcc-jira-sync",
+    "triggers": [
+      { "caseTrigger": {}, "startStepNames": ["Prepare"] }
+    ],
+    "steps": [
+      {
+        "name": "Prepare",
+        "actionId": "com.datadoghq.datatransformation.func",
+        "parameters": [
+          { "name": "description", "value": "Map the work item to Jira fields and pick open or close mode" },
+          {
+            "name": "script",
+            "value": "const c = $.Source?.case ?? $.Trigger?.case ?? {};\nconst attrs = c.attributes ?? {};\nconst first = (k) => (Array.isArray(attrs[k]) && attrs[k].length ? String(attrs[k][0]) : '');\nconst key = c.key || '';\nif (!key) throw new Error('Work item has no key: ' + JSON.stringify(c).slice(0, 500));\nconst dependency = first('dependency');\nconst errorCode = first('error_code');\nconst env = first('env') || (c.envs || [])[0] || '';\nconst appBase = (c.url || 'https://app.datadoghq.com/cases/' + key).replace(/\\/cases\\/.*$/, '');\nconst monitorIds = (attrs.monitor_id || []).filter((m) => /^\\d+$/.test(String(m)));\nconst priorityMap = { P1: 'Highest', P2: 'High', P3: 'Medium', P4: 'Low', P5: 'Lowest' };\nconst ddPriority = String(c.priority || first('priority') || 'P3').toUpperCase();\nconst caseLabel = 'dd-' + key;\nconst correlation = (c.attachments || []).find((a) => a.type === 'EVENT_CORRELATION');\nconst lines = [\n  '*Datadog work item:* [' + key + '|' + appBase + '/cases/' + key + ']',\n  correlation ? '*Correlation:* ' + appBase + correlation.link : null,\n  '*Environment:* ' + env,\n  '*Services:* ' + (c.services || attrs.service || []).join(', '),\n  '*Dependency:* ' + dependency,\n  '*Error code:* ' + errorCode.toUpperCase(),\n  '*Datadog priority:* ' + ddPriority,\n  '',\n  '*Monitors:*',\n  ...monitorIds.map((id) => '* ' + appBase + '/monitors/' + id),\n  '',\n  'Status: investigating. The self-heal workflow gcc-known-error-self-heal is handling this outage. This issue is updated with the root cause and moved to Done when the Datadog work item closes.',\n].filter((l) => l !== null);\nreturn {\n  mode: c.status === 'CLOSED' || c.status_group === 'SG_CLOSED' ? 'close' : 'open',\n  key,\n  summary: '[' + key + '] ' + (c.title || dependency + ' outage') + (errorCode ? ' (' + errorCode.toUpperCase() + ')' : ''),\n  description: lines.join('\\n'),\n  priority: priorityMap[ddPriority] || 'Medium',\n  dependency: dependency || 'unknown-dependency',\n  error_label: (errorCode || 'unknown-error').toUpperCase(),\n  case_label: caseLabel,\n  fingerprint: (dependency + ':' + errorCode).toLowerCase(),\n  created_at: c.createdAt || '',\n  jql: encodeURIComponent('project = GCCOPS AND labels = \"' + caseLabel + '\" ORDER BY created DESC'),\n};"
+          }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Is_close" }]
+      },
+      {
+        "name": "Is_close",
+        "actionId": "com.datadoghq.core.if",
+        "parameters": [
+          { "name": "joinOperator", "value": "and" },
+          { "name": "conditions", "value": [{ "comparisonOperator": "eq", "leftValue": "{{ Steps.Prepare.data.mode }}", "rightValue": "close" }] }
+        ],
+        "outboundEdges": [
+          { "branchName": "true", "nextStepName": "Find_issue" },
+          { "branchName": "false", "nextStepName": "Create_issue" }
+        ]
+      },
+      {
+        "name": "Create_issue",
+        "actionId": "com.datadoghq.http.request",
+        "parameters": [
+          { "name": "verb", "value": "POST" },
+          { "name": "url", "value": "https://ivanace46.atlassian.net/rest/api/2/issue" },
+          { "name": "requestHeaders", "value": [{ "key": "Content-Type", "value": ["application/json"] }, { "key": "Accept", "value": ["application/json"] }] },
+          {
+            "name": "body",
+            "value": {
+              "fields": {
+                "project": { "key": "GCCOPS" },
+                "issuetype": { "name": "Bug" },
+                "summary": "{{ Steps.Prepare.data.summary }}",
+                "description": "{{ Steps.Prepare.data.description }}",
+                "priority": { "name": "{{ Steps.Prepare.data.priority }}" },
+                "assignee": { "accountId": "712020:95c8dd96-072a-4fbb-bf66-d455e8d7eb31" },
+                "labels": ["gcc-poc", "{{ Steps.Prepare.data.dependency }}", "{{ Steps.Prepare.data.error_label }}", "{{ Steps.Prepare.data.case_label }}"]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "Find_issue",
+        "actionId": "com.datadoghq.http.request",
+        "parameters": [
+          { "name": "verb", "value": "GET" },
+          { "name": "url", "value": "https://ivanace46.atlassian.net/rest/api/3/search/jql?jql={{ Steps.Prepare.data.jql }}&fields=status,summary&maxResults=5" },
+          { "name": "requestHeaders", "value": [{ "key": "Accept", "value": ["application/json"] }] }
+        ],
+        "errorHandlers": [{ "retryStrategy": { "kind": "RETRY_STRATEGY_LINEAR", "linear": { "interval": "10s", "maxRetries": 3 } } }],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Pick_issue" }]
+      },
+      {
+        "name": "Pick_issue",
+        "actionId": "com.datadoghq.datatransformation.func",
+        "parameters": [
+          { "name": "script", "value": "const issues = $.Steps.Find_issue?.body?.issues ?? [];\nreturn { found: issues.length > 0, issue_key: issues[0]?.key ?? '' };" }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Has_issue" }]
+      },
+      {
+        "name": "Has_issue",
+        "actionId": "com.datadoghq.core.if",
+        "parameters": [
+          { "name": "joinOperator", "value": "and" },
+          { "name": "conditions", "value": [{ "comparisonOperator": "eq", "leftValue": "{{ Steps.Pick_issue.data.found }}", "rightValue": true }] }
+        ],
+        "outboundEdges": [{ "branchName": "true", "nextStepName": "Lookup_cache" }]
+      },
+      {
+        "name": "Lookup_cache",
+        "actionId": "com.datadoghq.dd.apps_datastore.getDatastoreItem",
+        "parameters": [
+          { "name": "datastoreId", "value": "3cd92c05-da64-4c0e-988b-43c0ad0b7c49" },
+          { "name": "key", "value": "{{ Steps.Prepare.data.fingerprint }}" }
+        ],
+        "errorHandlers": [{ "fallbackStepName": "Build_close", "retryStrategy": { "kind": "RETRY_STRATEGY_LINEAR", "linear": { "interval": "1s", "maxRetries": 0 } } }],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Build_close" }]
+      },
+      {
+        "name": "Build_close",
+        "actionId": "com.datadoghq.datatransformation.func",
+        "readinessGate": { "thresholdType": "ANY" },
+        "parameters": [
+          {
+            "name": "script",
+            "value": "const out = $.Steps.Lookup_cache ?? {};\nconst item = out.item?.value ?? out.item ?? out.data?.item?.value ?? out.data?.item ?? null;\nconst p = $.Steps.Prepare.data;\nif (!item) {\n  return { comment: 'Datadog work item ' + p.key + ' closed. No entry for ' + p.fingerprint + ' in gcc_known_error_cache, so no root cause was recorded. Check the gcc-known-error-self-heal run for this work item.' };\n}\nconst hits = Number(item.hit_count) || 0;\nconst healedThisOutage = p.created_at && item.last_reset_at && Date.parse(item.last_reset_at) >= Date.parse(p.created_at);\nconst source = hits <= 1 ? 'Bits AI investigation (first time this error was seen)' : 'Cached root cause from gcc_known_error_cache (repeat #' + hits + ', no Bits AI credits used)';\nconst lines = [\n  'Datadog work item ' + p.key + ' closed: all correlated monitors recovered.',\n  '',\n  healedThisOutage\n    ? '*Remediation:* auto-healed by ' + (item.playbook_id || 'RB-GCC-L2-001') + ' at ' + item.last_reset_at + ' (POST ' + (item.remediation_url || '/admin/reset') + ').'\n    : '*Remediation:* no self-heal was recorded during this work item (last reset ' + (item.last_reset_at || 'never') + '). The outage may have recovered on its own, or the 5 minute cooldown skipped the self-heal.',\n  '*Root cause source:* ' + source,\n  '*Root cause:*',\n  String(item.cached_rca || '(empty)'),\n];\nreturn { comment: lines.join('\\n') };"
+          }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Add_comment" }]
+      },
+      {
+        "name": "Add_comment",
+        "actionId": "com.datadoghq.http.request",
+        "parameters": [
+          { "name": "verb", "value": "POST" },
+          { "name": "url", "value": "https://ivanace46.atlassian.net/rest/api/2/issue/{{ Steps.Pick_issue.data.issue_key }}/comment" },
+          { "name": "requestHeaders", "value": [{ "key": "Content-Type", "value": ["application/json"] }, { "key": "Accept", "value": ["application/json"] }] },
+          { "name": "body", "value": { "body": "{{ Steps.Build_close.data.comment }}" } }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Get_transitions" }]
+      },
+      {
+        "name": "Get_transitions",
+        "actionId": "com.datadoghq.http.request",
+        "parameters": [
+          { "name": "verb", "value": "GET" },
+          { "name": "url", "value": "https://ivanace46.atlassian.net/rest/api/2/issue/{{ Steps.Pick_issue.data.issue_key }}/transitions" },
+          { "name": "requestHeaders", "value": [{ "key": "Accept", "value": ["application/json"] }] }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Pick_done" }]
+      },
+      {
+        "name": "Pick_done",
+        "actionId": "com.datadoghq.datatransformation.func",
+        "parameters": [
+          {
+            "name": "script",
+            "value": "const ts = $.Steps.Get_transitions?.body?.transitions ?? [];\nconst done = ts.find((t) => t.to?.statusCategory?.key === 'done');\nif (!done) throw new Error('No transition to a Done-category status. Available: ' + ts.map((t) => t.name + '->' + (t.to?.name ?? '?')).join(', '));\nreturn { id: done.id, name: done.name, to: done.to?.name };"
+          }
+        ],
+        "outboundEdges": [{ "branchName": "main", "nextStepName": "Move_to_done" }]
+      },
+      {
+        "name": "Move_to_done",
+        "actionId": "com.datadoghq.http.request",
+        "parameters": [
+          { "name": "verb", "value": "POST" },
+          { "name": "url", "value": "https://ivanace46.atlassian.net/rest/api/2/issue/{{ Steps.Pick_issue.data.issue_key }}/transitions" },
+          { "name": "requestHeaders", "value": [{ "key": "Content-Type", "value": ["application/json"] }] },
+          { "name": "body", "value": { "transition": { "id": "{{ Steps.Pick_done.data.id }}" } } }
+        ]
+      }
+    ]
+  }
+}

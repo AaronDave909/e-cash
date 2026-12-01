@@ -1,0 +1,40 @@
+name: Deploy Datadog workflows
+
+on:
+  push:
+    branches: [main]
+    paths: ['datadog/*.json']
+
+concurrency: datadog-workflows
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_APP_KEY: ${{ secrets.DD_APP_KEY }}
+      DD_SITE: ${{ vars.DD_SITE }}
+      DD_DATASTORE_ID: ${{ vars.DD_DATASTORE_ID }}
+      DD_CONN_PARTNER_GATEWAY: ${{ vars.DD_CONN_PARTNER_GATEWAY }}
+      DD_CONN_MOCK_JIRA: ${{ vars.DD_CONN_MOCK_JIRA }}
+      DD_CONN_JIRA_CLOUD: ${{ vars.DD_CONN_JIRA_CLOUD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Push changed workflows to Datadog
+        run: node scripts/workflows.mjs deploy "${{ github.event.before }}"
+      - name: Commit ids of newly created workflows
+        if: always()
+        run: |
+          git diff --quiet datadog/workflows.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Save new Datadog workflow ids" datadog/workflows.json
+          git push
