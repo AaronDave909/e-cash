@@ -9,7 +9,9 @@ one of three paths:
 
 ```text
 Work Item created (GCC project)
-  └─ Build_fingerprint ─ Lookup_known_error ─ Classify
+  └─ Build_fingerprint ─ Is_gateway_outage
+        ├─ any other fingerprint (for example auth-service:failed_login) → stop. No reset, no ticket, no Bits.
+        └─ partner-gateway:503_pool_exhausted ─ Lookup_known_error ─ Classify
         ├─ cooldown  (cached, last reset < 5 min ago)  → stop. No reset, no ticket, no Bits.
         ├─ miss      (never seen)                       → Branch A: Bits Investigation once, heal, cache it
         └─ hit       (cached, cooldown elapsed)         → Branch B: 0 Bits credits, heal with cached RCA
@@ -70,8 +72,15 @@ const tag = (key) => (tags.find((t) => t.startsWith(`${key}:`)) || '').slice(key
 const dependency = tag('dependency');
 const errorCode = tag('error_code');
 if (!dependency || !errorCode) throw new Error(`Work item has no dependency/error_code tags: ${tags.join(',')}`);
-return { fingerprint: `${dependency}:${errorCode}`, dependency, error_code: errorCode };
+const fingerprint = `${dependency}:${errorCode}`;
+return { fingerprint, self_heal: fingerprint.toLowerCase() === 'partner-gateway:503_pool_exhausted', dependency, error_code: errorCode };
 ```
+
+**Is_gateway_outage**. Action *If condition*: `{{ Steps.Build_fingerprint.data.self_heal }}` equals `true`.
+- **True**: go to **Lookup_known_error**.
+- **False**: end the workflow. Every GCC work item starts this workflow, but the only playbook is the gateway reset.
+  Without this step, a brute-force work item (`auth-service:failed_login`) would reset a healthy gateway, pass
+  `/health`, and be marked as healed. `gcc-jira-sync` gives that work item to the security team instead.
 
 **Lookup_known_error**. Action *Datastore > Get Item*. Datastore `gcc_known_error_cache`, primary key
 `{{ Steps.Build_fingerprint.data.fingerprint }}`. Turn on **Continue on error** if your version raises an error for a

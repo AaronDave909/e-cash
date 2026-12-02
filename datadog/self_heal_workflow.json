@@ -1,0 +1,786 @@
+{
+  "description": "Runs once per GCC work item. Only partner-gateway:503_POOL_EXHAUSTED is healed: any other fingerprint ends at Is_gateway_outage with no Bits investigation, no reset and no mock-jira ticket. Uses the cached RCA from gcc_known_error_cache when present, and stops during the 5-minute post-reset cooldown.",
+  "name": "gcc-known-error-self-heal",
+  "spec": {
+    "connectionEnvs": [
+      {
+        "connections": [
+          {
+            "connectionId": "99abc510-1a5c-443e-add2-47abec1ff391",
+            "label": "INTEGRATION_NONE_3"
+          },
+          {
+            "connectionId": "04ee2f2a-64db-472e-bdb5-0722650971f5",
+            "label": "INTEGRATION_NONE_2"
+          }
+        ],
+        "env": "default"
+      }
+    ],
+    "handle": "gcc-known-error-self-heal",
+    "steps": [
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": 0,
+            "y": 192
+          }
+        },
+        "name": "Build_fingerprint",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Is_gateway_outage"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "description",
+            "value": "Build_fingerprint"
+          },
+          {
+            "name": "script",
+            "value": "const c = $.Source?.case ?? $.Trigger?.case ?? {};\nconst attrs = c.attributes ?? {};\n\n// Fallback: every \"key:value\" string anywhere in the case.\nconst strings = [];\nconst walk = (v, d = 0) => {\n  if (v == null || d > 8) return;\n  if (typeof v === 'string') strings.push(v);\n  else if (typeof v === 'object') Object.values(v).forEach((x) => walk(x, d + 1));\n};\nwalk(c);\n\nconst get = (key) => {\n  const a = attrs[key];\n  if (Array.isArray(a) && a.length) return String(a[0]);\n  if (typeof a === 'string' && a) return a;\n  return (strings.find((s) => s.startsWith(`${key}:`)) || '').slice(key.length + 1);\n};\n\nconst dependency = get('dependency');\nconst errorCode = get('error_code');\nif (!dependency || !errorCode) {\n  throw new Error(`Missing dependency/error_code. Case attributes: ${JSON.stringify(attrs)}`);\n}\nconst fingerprint = `${dependency}:${errorCode}`;\nreturn {\n  fingerprint,\n  self_heal: fingerprint.toLowerCase() === \"partner-gateway:503_pool_exhausted\",\n  dependency,\n  error_code: errorCode,\n  case_id: c.id,\n  case_key: c.key,\n  attachments: c.attachments,\n};"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.core.if",
+        "display": {
+          "bounds": {
+            "x": 0,
+            "y": 276
+          }
+        },
+        "name": "Is_gateway_outage",
+        "outboundEdges": [
+          {
+            "branchName": "true",
+            "nextStepName": "Lookup_known_error"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "joinOperator",
+            "value": "and"
+          },
+          {
+            "name": "conditions",
+            "value": [
+              {
+                "comparisonOperator": "eq",
+                "leftValue": "{{ Steps.Build_fingerprint.data.self_heal }}",
+                "rightValue": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.apps_datastore.getDatastoreItem",
+        "display": {
+          "bounds": {
+            "x": 0,
+            "y": 360
+          }
+        },
+        "errorHandlers": [
+          {
+            "fallbackStepName": "Classify",
+            "retryStrategy": {
+              "kind": "RETRY_STRATEGY_LINEAR",
+              "linear": {
+                "interval": "1s",
+                "maxRetries": 0
+              }
+            }
+          }
+        ],
+        "name": "Lookup_known_error",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Classify"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datastoreId",
+            "value": "3cd92c05-da64-4c0e-988b-43c0ad0b7c49"
+          },
+          {
+            "name": "key",
+            "value": "{{ Steps.Build_fingerprint.data.fingerprint }}"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": 0,
+            "y": 576
+          }
+        },
+        "name": "Classify",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Loop_Guard"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "script",
+            "value": "const COOLDOWN_MS = 5 * 60 * 1000;\nconst out = $.Steps.Lookup_known_error ?? {};\nconst item = out.item?.value ?? out.item ?? out.data?.item?.value ?? out.data?.item ?? null;\nif (!item || !item.last_reset_at) return { path: 'miss' };\nconst sinceReset = Date.now() - Date.parse(item.last_reset_at);\nif (sinceReset < COOLDOWN_MS) return { path: 'cooldown', seconds_since_reset: Math.round(sinceReset / 1000) };\nreturn { path: 'hit', cached_rca: item.cached_rca, playbook_id: item.playbook_id, hit_count: Number(item.hit_count) || 0 };"
+          },
+          {
+            "name": "description",
+            "value": "Decide miss / hit / cooldown from the cache"
+          }
+        ],
+        "readinessGate": {
+          "thresholdType": "ANY"
+        }
+      },
+      {
+        "actionId": "com.datadoghq.core.if",
+        "display": {
+          "bounds": {
+            "x": 0,
+            "y": 744
+          }
+        },
+        "name": "Loop_Guard",
+        "outboundEdges": [
+          {
+            "branchName": "false",
+            "nextStepName": "Cache_Hit"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "joinOperator",
+            "value": "and"
+          },
+          {
+            "name": "conditions",
+            "value": [
+              {
+                "comparisonOperator": "eq",
+                "leftValue": "{{ Steps.Classify.data.path }}",
+                "rightValue": "cooldown"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.core.if",
+        "display": {
+          "bounds": {
+            "x": 192,
+            "y": 912
+          }
+        },
+        "name": "Cache_Hit",
+        "outboundEdges": [
+          {
+            "branchName": "true",
+            "nextStepName": "Create_cached_ticket"
+          },
+          {
+            "branchName": "false",
+            "nextStepName": "Find_alert"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "joinOperator",
+            "value": "and"
+          },
+          {
+            "name": "conditions",
+            "value": [
+              {
+                "comparisonOperator": "eq",
+                "leftValue": "{{ Steps.Classify.data.path }}",
+                "rightValue": "hit"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_2",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1932
+          }
+        },
+        "name": "Create_ticket",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Reset_gateway"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "verb",
+            "value": "POST"
+          },
+          {
+            "name": "url",
+            "value": "http://mock-jira:8004/tickets"
+          },
+          {
+            "name": "requestHeaders",
+            "value": [
+              {
+                "key": "Content-Type",
+                "value": [
+                  "application/json"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "body",
+            "value": {
+              "fingerprint": "{{ Steps.Build_fingerprint.data.fingerprint }}",
+              "rca_source": "bits_ai",
+              "rca_summary": "{{ Steps.Bits_rca.data.rca }}",
+              "title": "{{ Steps.Build_fingerprint.data.dependency }} {{ Steps.Build_fingerprint.data.error_code }}: cascading payments outage ({{ Steps.Build_fingerprint.data.case_key }})"
+            }
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_3",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 2124
+          }
+        },
+        "name": "Reset_gateway",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Verify_health"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://partner-gateway:8003/admin/reset"
+          },
+          {
+            "name": "verb",
+            "value": "POST"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_3",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 2316
+          }
+        },
+        "errorHandlers": [
+          {
+            "retryStrategy": {
+              "kind": "RETRY_STRATEGY_LINEAR",
+              "linear": {
+                "interval": "2s",
+                "maxRetries": 3
+              }
+            }
+          }
+        ],
+        "name": "Verify_health",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Reset_time"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://partner-gateway:8003/health"
+          },
+          {
+            "name": "verb",
+            "value": "GET"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 2508
+          }
+        },
+        "name": "Reset_time",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Resolve_ticket"
+          },
+          {
+            "branchName": "main",
+            "nextStepName": "Cache_known_error"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "script",
+            "value": "return { now: new Date().toISOString() };"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_2",
+        "display": {
+          "bounds": {
+            "x": 312,
+            "y": 2628
+          }
+        },
+        "name": "Resolve_ticket",
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://mock-jira:8004/tickets/{{ Steps.Create_ticket.body.id }}"
+          },
+          {
+            "name": "verb",
+            "value": "PATCH"
+          },
+          {
+            "name": "requestHeaders",
+            "value": [
+              {
+                "key": "Content-Type",
+                "value": [
+                  "application/json"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "body",
+            "value": {
+              "resolution_note": "Auto-healed by RB-GCC-L2-001 (bits_ai RCA).",
+              "status": "Resolved"
+            }
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.apps_datastore.putDatastoreItem",
+        "display": {
+          "bounds": {
+            "x": 696,
+            "y": 2628
+          }
+        },
+        "name": "Cache_known_error",
+        "parameters": [
+          {
+            "name": "overwrite",
+            "value": true
+          },
+          {
+            "name": "datastoreId",
+            "value": "3cd92c05-da64-4c0e-988b-43c0ad0b7c49"
+          },
+          {
+            "name": "item",
+            "value": {
+              "cached_rca": "{{ Steps.Bits_rca.data.rca }}",
+              "fingerprint": "{{ Steps.Build_fingerprint.data.fingerprint }}",
+              "hit_count": 1,
+              "last_reset_at": "{{ Steps.Reset_time.data.now }}",
+              "playbook_id": "RB-GCC-L2-001",
+              "remediation_url": "http://partner-gateway:8003/admin/reset"
+            }
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_2",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 1116
+          }
+        },
+        "name": "Create_cached_ticket",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Reset_gateway_cached"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "verb",
+            "value": "POST"
+          },
+          {
+            "name": "url",
+            "value": "http://mock-jira:8004/tickets"
+          },
+          {
+            "name": "requestHeaders",
+            "value": [
+              {
+                "key": "Content-Type",
+                "value": [
+                  "application/json"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "body",
+            "value": {
+              "fingerprint": "{{ Steps.Build_fingerprint.data.fingerprint }}",
+              "rca_source": "datadog_datastore_cache",
+              "rca_summary": "{{ Steps.Classify.data.cached_rca }}",
+              "title": "{{ Steps.Build_fingerprint.data.dependency }} {{ Steps.Build_fingerprint.data.error_code }}: known repeat outage ({{ Steps.Build_fingerprint.data.case_key }})"
+            }
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_3",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 1308
+          }
+        },
+        "name": "Reset_gateway_cached",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Verify_health_cached"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://partner-gateway:8003/admin/reset"
+          },
+          {
+            "name": "verb",
+            "value": "POST"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_3",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 1500
+          }
+        },
+        "errorHandlers": [
+          {
+            "retryStrategy": {
+              "kind": "RETRY_STRATEGY_LINEAR",
+              "linear": {
+                "interval": "2s",
+                "maxRetries": 3
+              }
+            }
+          }
+        ],
+        "name": "Verify_health_cached",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Next_cache_values"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://partner-gateway:8003/health"
+          },
+          {
+            "name": "verb",
+            "value": "GET"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 1692
+          }
+        },
+        "name": "Next_cache_values",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Update_known_error"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "script",
+            "value": "return { last_reset_at: new Date().toISOString(), hit_count: $.Steps.Classify.data.hit_count + 1 };"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.apps_datastore.putDatastoreItem",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 1812
+          }
+        },
+        "name": "Update_known_error",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Make_request"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "overwrite",
+            "value": true
+          },
+          {
+            "name": "datastoreId",
+            "value": "3cd92c05-da64-4c0e-988b-43c0ad0b7c49"
+          },
+          {
+            "name": "item",
+            "value": {
+              "cached_rca": "{{ Steps.Classify.data.cached_rca }}",
+              "fingerprint": "{{ Steps.Build_fingerprint.data.fingerprint }}",
+              "hit_count": "{{ Steps.Next_cache_values.data.hit_count }}",
+              "last_reset_at": "{{ Steps.Next_cache_values.data.last_reset_at }}",
+              "playbook_id": "{{ Steps.Classify.data.playbook_id }}",
+              "remediation_url": "http://partner-gateway:8003/admin/reset"
+            }
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.events.searchEvents",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1116
+          }
+        },
+        "name": "Find_alert",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Pick_alert"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "query",
+            "value": "source:alert env:gcc-poc status:error"
+          },
+          {
+            "name": "time",
+            "value": "7d"
+          },
+          {
+            "name": "limit",
+            "value": 20
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1284
+          }
+        },
+        "name": "Pick_alert",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Trigger_investigation"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "script",
+            "value": "const found = [];\nconst walk = (v, d = 0) => {\n  if (!v || typeof v !== 'object' || d > 10) return;\n  const monitorId = v.monitor?.id ?? v.monitor_id;\n  if (v.evt?.id && monitorId && v.timestamp) {\n    found.push({\n      event_id: String(v.evt.id),\n      event_ts: Number(v.timestamp),\n      monitor_id: Number(monitorId),\n      state: v.monitor?.transition?.destination_state ?? 'Alert',\n      name: String(v.evt.name ?? v.monitor?.name ?? ''),\n    });\n    return;\n  }\n  Object.values(v).forEach((x) => walk(x, d + 1));\n};\nwalk($.Steps.Find_alert);\nconst alerts = found.filter((a) => a.state === 'Alert').sort((a, b) => b.event_ts - a.event_ts);\nif (!alerts.length) throw new Error(`No triggered alert among ${found.length} events`);\n// Only this outage: alerts within 3 minutes of the newest one.\nconst outage = alerts.filter((a) => alerts[0].event_ts - a.event_ts <= 3 * 60 * 1000);\nreturn outage.find((a) => a.name.includes('mon-partner-gateway')) ?? outage[0];"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.bitsai.sre.triggerInvestigation",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1404
+          }
+        },
+        "name": "Trigger_investigation",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Get_investigation"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "monitor_id",
+            "value": "${ Steps.Pick_alert.data.monitor_id }"
+          },
+          {
+            "name": "event_id",
+            "value": "{{ Steps.Pick_alert.data.event_id }}"
+          },
+          {
+            "name": "event_ts",
+            "value": "{{ Steps.Pick_alert.data.event_ts }}"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.dd.bitsai.sre.getInvestigationV2",
+        "completionGate": {
+          "completionCondition": {
+            "operand1": "{{ data.attributes.status }}",
+            "operand2": "conclusive",
+            "operator": "OPERATOR_EQUAL"
+          },
+          "retryStrategy": {
+            "kind": "RETRY_STRATEGY_LINEAR",
+            "linear": {
+              "interval": "30s",
+              "maxRetries": 30
+            }
+          }
+        },
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1644
+          }
+        },
+        "name": "Get_investigation",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Bits_rca"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "value": "{{ Steps.Trigger_investigation.investigation_id }}"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.datatransformation.func",
+        "display": {
+          "bounds": {
+            "x": 504,
+            "y": 1812
+          }
+        },
+        "name": "Bits_rca",
+        "outboundEdges": [
+          {
+            "branchName": "main",
+            "nextStepName": "Create_ticket"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "script",
+            "value": "const inv = $.Steps.Get_investigation ?? {};\nconst a = inv.data?.attributes ?? inv.attributes ?? {};\nconst text = (a.conclusions ?? [])\n  .map((c) => [c.title, c.summary || c.description].filter(Boolean).join(': '))\n  .filter(Boolean)\n  .join('\\n');\nconst done = a.status === 'conclusive' && text.length > 0;\nreturn {\n  from_bits: done,\n  status: a.status ?? 'unavailable',\n  rca: done ? text : 'Bits Investigation returned no conclusive RCA. partner-gateway returned 503 503_POOL_EXHAUSTED on /settle; bills-pay and wallet-transfer propagated 502s.',\n};"
+          }
+        ]
+      },
+      {
+        "actionId": "com.datadoghq.http.request",
+        "connectionLabel": "INTEGRATION_NONE_2",
+        "display": {
+          "bounds": {
+            "x": -72,
+            "y": 2004
+          }
+        },
+        "name": "Make_request",
+        "parameters": [
+          {
+            "name": "url",
+            "value": "http://mock-jira:8004/tickets/{{ Steps.Create_cached_ticket.body.id }}"
+          },
+          {
+            "name": "verb",
+            "value": "PATCH"
+          },
+          {
+            "name": "requestHeaders",
+            "value": [
+              {
+                "key": "Content-Type",
+                "value": [
+                  "application/json"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "body",
+            "value": {
+              "resolution_note": "Auto-healed by RB-GCC-L2-001 using the cached RCA",
+              "status": "Resolved"
+            }
+          }
+        ]
+      }
+    ],
+    "triggers": [
+      {
+        "caseTrigger": {},
+        "startStepNames": [
+          "Build_fingerprint"
+        ]
+      }
+    ]
+  },
+  "tags": [
+    "env:gcc-poc"
+  ]
+}

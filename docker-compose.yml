@@ -1,7 +1,7 @@
 name: gcc-aiops-poc
 
-# Stage 1:  docker compose up -d                    (5 app containers + datadog-agent)
-#           docker compose up -d bills-pay wallet-transfer partner-gateway mock-jira fault-ui
+# Stage 1:  docker compose up -d                    (6 app containers + datadog-agent)
+#           docker compose up -d bills-pay wallet-transfer partner-gateway auth-service mock-jira fault-ui
 #                                                    (Phase 1 smoke test, no DD_API_KEY needed)
 # Stage 2:  docker compose --profile runner up -d    (adds the Private Action Runner once
 #                                                    runner-config/config.yaml exists)
@@ -82,6 +82,25 @@ services:
       test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8003/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
+  auth-service:
+    build:
+      context: ./services
+      dockerfile: auth-service/Dockerfile
+    image: gcc-aiops-poc/auth-service:1.0.0
+    environment:
+      <<: *dd-app-env
+      DD_SERVICE: auth-service
+      PORT: "8005"
+    labels:
+      com.datadoghq.tags.service: auth-service
+      com.datadoghq.tags.env: gcc-poc
+      com.datadoghq.tags.version: 1.0.0
+      com.datadoghq.ad.logs: '[{"source": "nodejs", "service": "auth-service"}]'
+    healthcheck:
+      <<: *node-healthcheck
+      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8005/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+    restart: unless-stopped
+
   mock-jira:
     build:
       context: ./services
@@ -110,6 +129,7 @@ services:
       WALLET_TRANSFER_URL: http://wallet-transfer:8002
       PARTNER_GATEWAY_URL: http://partner-gateway:8003
       MOCK_JIRA_URL: http://mock-jira:8004
+      AUTH_SERVICE_URL: http://auth-service:8005
     labels:
       com.datadoghq.tags.service: fault-ui
       com.datadoghq.tags.env: gcc-poc
@@ -122,6 +142,7 @@ services:
       - wallet-transfer
       - partner-gateway
       - mock-jira
+      - auth-service
     restart: unless-stopped
 
   datadog-agent:

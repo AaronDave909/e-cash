@@ -22,6 +22,7 @@ jobs:
       DD_CONN_PARTNER_GATEWAY: ${{ vars.DD_CONN_PARTNER_GATEWAY }}
       DD_CONN_MOCK_JIRA: ${{ vars.DD_CONN_MOCK_JIRA }}
       DD_CONN_JIRA_CLOUD: ${{ vars.DD_CONN_JIRA_CLOUD }}
+      JIRA_ACCOUNT_SECURITY: ${{ vars.JIRA_ACCOUNT_SECURITY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

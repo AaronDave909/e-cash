@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 1 without Docker: run the 5 app services as Node processes on localhost.
+# Phase 1 without Docker: run the 6 app services as Node processes on localhost.
 # dd-trace still loads (NODE_OPTIONS) and injects trace ids into logs; with no agent listening
 # it simply drops its payloads. Logs go to .local/logs/<service>.log.
 #   scripts/run-local.sh start | stop | status
@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOGS="$ROOT/.local/logs"
 PIDS="$ROOT/.local/pids"
-SERVICES=(partner-gateway:8003 bills-pay:8001 wallet-transfer:8002 mock-jira:8004 fault-ui:8080)
+SERVICES=(partner-gateway:8003 bills-pay:8001 wallet-transfer:8002 auth-service:8005 mock-jira:8004 fault-ui:8080)
 
 dir_of() { [ "$1" = fault-ui ] && echo "$ROOT/fault-ui" || echo "$ROOT/services/$1"; }
 
@@ -20,7 +20,8 @@ start_one() {
     PARTNER_GATEWAY_URL=http://localhost:8003
     BILLS_PAY_URL=http://localhost:8001
     WALLET_TRANSFER_URL=http://localhost:8002
-    MOCK_JIRA_URL=http://localhost:8004)
+    MOCK_JIRA_URL=http://localhost:8004
+    AUTH_SERVICE_URL=http://localhost:8005)
   if [ "$name" != fault-ui ] && [ "$name" != mock-jira ]; then
     env+=(NODE_OPTIONS="--require dd-trace/init" DD_SERVICE="$name" DD_ENV=gcc-poc DD_VERSION=1.0.0
       DD_LOGS_INJECTION=true DD_TRACE_AGENT_URL="${DD_TRACE_AGENT_URL:-http://localhost:8126}"
