@@ -1,7 +1,7 @@
 {
   "_reference_only": "Reference skeleton, NOT 1-click importable. Build the workflow with datadog/workflow_setup.md. Replace every REPLACE_WITH_* value, and check action IDs and output paths against your org's action catalog.",
   "name": "gcc-known-error-self-heal",
-  "description": "Runs once per GCC Work Item. Uses the cached RCA from gcc_known_error_cache when present (0 Bits credits), runs Bits Investigation only for an unseen fingerprint, and stops during the 5-minute post-reset cooldown.",
+  "description": "Runs once per GCC Work Item. Only heals partner-gateway:503_POOL_EXHAUSTED; any other fingerprint ends at Is_gateway_outage. Uses the cached RCA from gcc_known_error_cache when present (0 Bits credits), runs Bits Investigation only for an unseen fingerprint, and stops during the 5-minute post-reset cooldown.",
   "tags": ["env:gcc-poc", "domain:payments", "playbook:RB-GCC-L2-001"],
   "spec": {
     "triggers": [
@@ -23,8 +23,14 @@
       {
         "name": "Build_fingerprint",
         "actionId": "com.datadoghq.datatransformation.func",
-        "parameters": [{ "name": "script", "value": "const tags = $.Trigger.workItem?.tags ?? $.Trigger.case?.attributes?.tags ?? [];\nconst tag = (k) => (tags.find((t) => t.startsWith(`${k}:`)) || '').slice(k.length + 1);\nconst dependency = tag('dependency');\nconst errorCode = tag('error_code');\nif (!dependency || !errorCode) throw new Error(`Work item has no dependency/error_code tags: ${tags.join(',')}`);\nreturn { fingerprint: `${dependency}:${errorCode}`, dependency, error_code: errorCode };" }],
-        "outboundEdges": [{ "nextStepName": "Lookup_known_error", "branchName": "main" }]
+        "parameters": [{ "name": "script", "value": "const tags = $.Trigger.workItem?.tags ?? $.Trigger.case?.attributes?.tags ?? [];\nconst tag = (k) => (tags.find((t) => t.startsWith(`${k}:`)) || '').slice(k.length + 1);\nconst dependency = tag('dependency');\nconst errorCode = tag('error_code');\nif (!dependency || !errorCode) throw new Error(`Work item has no dependency/error_code tags: ${tags.join(',')}`);\nconst fingerprint = `${dependency}:${errorCode}`;\nreturn { fingerprint, self_heal: fingerprint.toLowerCase() === 'partner-gateway:503_pool_exhausted', dependency, error_code: errorCode };" }],
+        "outboundEdges": [{ "nextStepName": "Is_gateway_outage", "branchName": "main" }]
+      },
+      {
+        "name": "Is_gateway_outage",
+        "actionId": "com.datadoghq.core.if",
+        "parameters": [{ "name": "condition", "value": "{{ Steps.Build_fingerprint.data.self_heal == true }}" }],
+        "outboundEdges": [{ "nextStepName": "Lookup_known_error", "branchName": "true" }]
       },
       {
         "name": "Lookup_known_error",

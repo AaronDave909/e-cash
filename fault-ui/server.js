@@ -13,6 +13,7 @@ const UPSTREAMS = {
   'wallet-transfer': process.env.WALLET_TRANSFER_URL || 'http://wallet-transfer:8002',
   'partner-gateway': process.env.PARTNER_GATEWAY_URL || 'http://partner-gateway:8003',
   'mock-jira': process.env.MOCK_JIRA_URL || 'http://mock-jira:8004',
+  'auth-service': process.env.AUTH_SERVICE_URL || 'http://auth-service:8005',
 };
 
 const app = express();

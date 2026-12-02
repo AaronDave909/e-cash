@@ -54,7 +54,7 @@ const baseline = await Promise.all(Array.from({ length: 10 }, (_, i) => i % 2
   : call('/api/wallet-transfer/transfer', { method: 'POST', body: { channel: 'app' } })));
 expect(baseline.every((r) => r.status === 200), 'baseline all 200', statuses(baseline));
 expect((await call('/api/bills-pay/health?deep=true')).status === 200, 'bills-pay deep health 200 while healthy');
-for (const s of ['bills-pay', 'wallet-transfer', 'partner-gateway', 'mock-jira']) {
+for (const s of ['bills-pay', 'wallet-transfer', 'partner-gateway', 'auth-service', 'mock-jira']) {
   expect((await call(`/api/${s}/health`)).status === 200, `${s} /health 200`);
 }
 
@@ -62,6 +62,13 @@ step('15x normal user errors are 400');
 const invalid = await Promise.all(Array.from({ length: 15 }, () =>
   call('/api/bills-pay/pay-bill/invalid', { method: 'POST', body: { biller_code: 'GLOBE', channel: 'app' } })));
 expect(invalid.every((r) => r.status === 400 && r.data.error_code === 'INVALID_BILLER_ACCOUNT'), '15x 400 INVALID_BILLER_ACCOUNT', statuses(invalid));
+
+step('brute-force login burst is 401');
+const login = await call('/api/auth-service/login', { method: 'POST', body: { username: 'demo', password: 'demo-pass' } });
+expect(login.status === 200 && login.data.status === 'authenticated', 'auth-service good login 200', login);
+const brute = await Promise.all(Array.from({ length: 30 }, () =>
+  call('/api/auth-service/login', { method: 'POST', body: { username: 'demo', password: 'wrong' } })));
+expect(brute.every((r) => r.status === 401 && r.data.error_code === 'FAILED_LOGIN'), '30x 401 FAILED_LOGIN', statuses(brute));
 
 step('cascading 503 storm');
 const fault = await call('/api/partner-gateway/admin/fault', { method: 'POST' });
@@ -115,7 +122,7 @@ if (LOG_DIR) {
   step(`structured logs in ${LOG_DIR}`);
   await new Promise((r) => setTimeout(r, 300)); // let stdout flush
   const PII = ['user_id', 'account_number', 'mobile_number', 'transaction_id'];
-  for (const service of ['bills-pay', 'wallet-transfer', 'partner-gateway', 'mock-jira']) {
+  for (const service of ['bills-pay', 'wallet-transfer', 'partner-gateway', 'auth-service', 'mock-jira']) {
     const lines = readFileSync(join(LOG_DIR, `${service}.log`), 'utf8').split('\n').filter(Boolean);
     const parsed = lines.map((l) => { try { return JSON.parse(l); } catch { fail(`${service} log line is not JSON`, l); } });
     expect(parsed.length > 0, `${service} wrote logs`);
@@ -140,6 +147,10 @@ if (LOG_DIR) {
   const bp = readFileSync(join(LOG_DIR, 'bills-pay.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   expect(bp.some((e) => e.status_code === 400 && e.level === 'warn' && e.error_code === 'INVALID_BILLER_ACCOUNT'), '4xx logged at warn with error_code');
   expect(bp.some((e) => e.status_code === 502 && e.level === 'error' && e.error_code === '503_POOL_EXHAUSTED' && e.dependency === 'partner-gateway'), '5xx logged at error with root-cause error_code');
+  const auth = readFileSync(join(LOG_DIR, 'auth-service.log'), 'utf8');
+  expect(!auth.includes('"username"') && !auth.includes('"password"') && !auth.includes('wrong'), 'auth-service logs carry no credentials');
+  expect(auth.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    .some((e) => e.status_code === 401 && e.error_code === 'FAILED_LOGIN' && e.dependency === 'auth-service'), 'failed login logged with FAILED_LOGIN');
 }
 
 console.log(`\nPASS ${checks} checks against ${BASE}`);

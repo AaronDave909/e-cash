@@ -76,5 +76,31 @@
       "renotify_interval": 0,
       "evaluation_delay": 0
     }
+  },
+  {
+    "name": "[gcc-poc] mon-auth-service-brute-force: failed logins",
+    "type": "log alert",
+    "query": "logs(\"service:auth-service env:gcc-poc @error_code:FAILED_LOGIN\").index(\"*\").rollup(\"count\").last(\"1m\") > 20",
+    "message": "{{#is_alert}}auth-service logged {{value}} FAILED_LOGIN responses in the last minute. Possible brute-force login.\nDependency: auth-service. Owner: security team. No self-heal runs; the Jira bug stays open for security review.\nEvent Management correlates this alert into its own GCC work item; no notification handle is set on purpose.{{/is_alert}}\n{{#is_recovery}}auth-service FAILED_LOGIN responses are back under threshold.{{/is_recovery}}",
+    "tags": [
+      "monitor_id:mon-auth-service-brute-force",
+      "service:auth-service",
+      "env:gcc-poc",
+      "domain:security",
+      "dependency:auth-service",
+      "error_code:FAILED_LOGIN"
+    ],
+    "priority": 1,
+    "options": {
+      "thresholds": {
+        "critical": 20
+      },
+      "enable_logs_sample": true,
+      "on_missing_data": "resolve",
+      "include_tags": true,
+      "notify_audit": false,
+      "renotify_interval": 0,
+      "evaluation_delay": 0
+    }
   }
 ]

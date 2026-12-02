@@ -19,12 +19,12 @@ function expect(cond, message) {
 // ---- docker-compose.yml
 const compose = YAML.parse(read('docker-compose.yml'), { merge: true });
 const svc = compose.services;
-const APPS = { 'bills-pay': 8001, 'wallet-transfer': 8002, 'partner-gateway': 8003, 'mock-jira': 8004 };
-const TRACED = ['bills-pay', 'wallet-transfer', 'partner-gateway'];
+const APPS = { 'bills-pay': 8001, 'wallet-transfer': 8002, 'partner-gateway': 8003, 'mock-jira': 8004, 'auth-service': 8005 };
+const TRACED = ['bills-pay', 'wallet-transfer', 'partner-gateway', 'auth-service'];
 
 expect(JSON.stringify(Object.keys(svc).sort()) === JSON.stringify(
-  ['bills-pay', 'datadog-agent', 'dd-private-action-runner', 'fault-ui', 'mock-jira', 'partner-gateway', 'wallet-transfer']),
-  `compose services are exactly the 7 in the spec, got ${Object.keys(svc)}`);
+  ['auth-service', 'bills-pay', 'datadog-agent', 'dd-private-action-runner', 'fault-ui', 'mock-jira', 'partner-gateway', 'wallet-transfer']),
+  `compose services are exactly the 8 in the spec, got ${Object.keys(svc)}`);
 
 for (const [name, port] of Object.entries(APPS)) {
   const s = svc[name];
@@ -51,7 +51,8 @@ for (const name of ['bills-pay', 'wallet-transfer']) {
 const ui = svc['fault-ui'];
 expect(JSON.stringify(ui.ports) === JSON.stringify(['8080:8080']), 'fault-ui publishes 8080');
 for (const [k, v] of Object.entries({ BILLS_PAY_URL: 'http://bills-pay:8001', WALLET_TRANSFER_URL: 'http://wallet-transfer:8002',
-  PARTNER_GATEWAY_URL: 'http://partner-gateway:8003', MOCK_JIRA_URL: 'http://mock-jira:8004' })) {
+  PARTNER_GATEWAY_URL: 'http://partner-gateway:8003', MOCK_JIRA_URL: 'http://mock-jira:8004',
+  AUTH_SERVICE_URL: 'http://auth-service:8005' })) {
   expect(ui.environment[k] === v, `fault-ui ${k}=${v}`);
 }
 
@@ -99,7 +100,7 @@ expect(JSON.stringify(runnerConfig.actionsAllowlist) === '["com.datadoghq.http.r
 if (existsSync(join(ROOT, 'datadog/monitors.json'))) {
   const monitors = JSON.parse(read('datadog/monitors.json'));
   const list = Array.isArray(monitors) ? monitors : monitors.monitors;
-  expect(list.length === 3, 'monitors.json has 3 monitors');
+  expect(list.length === 4, 'monitors.json has 4 monitors');
   const byKey = Object.fromEntries(list.map((m) => [m.tags.find((t) => t.startsWith('service:')), m]));
   for (const [service, status] of [['bills-pay', '>=500'], ['wallet-transfer', '>=500'], ['partner-gateway', '503']]) {
     const m = byKey[`service:${service}`];
@@ -112,6 +113,15 @@ if (existsSync(join(ROOT, 'datadog/monitors.json'))) {
       expect(m.tags.includes(t), `${service} monitor tag ${t}`);
     }
     expect(m.options && m.options.thresholds && m.options.thresholds.critical === 5, `${service} monitor critical threshold 5`);
+  }
+  const auth = byKey['service:auth-service'];
+  expect(auth, 'monitor for auth-service');
+  if (auth) {
+    expect(auth.type === 'log alert' && auth.query.includes('env:gcc-poc') && auth.query.includes('@error_code:FAILED_LOGIN'),
+      'auth-service monitor query filters @error_code:FAILED_LOGIN in env:gcc-poc');
+    for (const t of ['env:gcc-poc', 'domain:security', 'dependency:auth-service', 'service:auth-service', 'error_code:FAILED_LOGIN']) {
+      expect(auth.tags.includes(t), `auth-service monitor tag ${t}`);
+    }
   }
 }
 if (existsSync(join(ROOT, 'datadog/workflow_blueprint.json'))) {

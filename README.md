@@ -9,6 +9,9 @@ A partner-gateway outage cascades through bills-pay and wallet-transfer. Datadog
 4. It heals the gateway immediately through a **Private Action Runner**.
 5. It records a ticket in a local `mock-jira`.
 
+A second scenario routes to a different team. A brute-force login burst on `auth-service` opens its own Work Item.
+Self-heal skips it, and `gcc-jira-sync` assigns its GCCOPS bug to the security team and leaves it open.
+
 The demo is black-box by design. Datadog has no access to this repository, and root-cause analysis uses only
 runtime telemetry.
 
@@ -16,6 +19,7 @@ runtime telemetry.
 [ fault-ui :8080: control panel + live ticket table, proxies /api/* ]
         ├──► bills-pay :8001 ───────┐
         ├──► wallet-transfer :8002 ─┴──► partner-gateway :8003
+        ├──► auth-service :8005
         └──► mock-jira :8004 ◄──────────────┼─── [ Datadog Private Action Runner ] ──► Datadog Cloud
                                                    (outbound HTTPS only)            Event Mgmt, Workflow,
                                                                                     Datastore, Bits AI
@@ -26,6 +30,7 @@ runtime telemetry.
 | `bills-pay` | 8001 | `POST /pay-bill` calls the gateway (200, or 502/504 when the gateway is degraded). `POST /pay-bill/invalid` returns a normal user error (400 `INVALID_BILLER_ACCOUNT`). `GET /health`, and `?deep=true` also checks the gateway |
 | `wallet-transfer` | 8002 | `POST /transfer` calls the gateway (200, or 502/504). `GET /health` |
 | `partner-gateway` | 8003 | `POST /settle` returns 200, or 503 `503_POOL_EXHAUSTED` in fault mode. `GET /health`. `POST /admin/fault`. `POST /admin/reset` is idempotent |
+| `auth-service` | 8005 | `POST /login` returns 200 for the demo password, or 401 `FAILED_LOGIN`. Credentials are never logged. `GET /health` |
 | `mock-jira` | 8004 | In-memory tickets: `GET`/`POST`/`DELETE /tickets` and `PATCH /tickets/:id`. A POST with the fingerprint of an Open ticket increments its `duplicate_count` |
 | `fault-ui` | 8080 | One static page plus a proxy from `/api/<service>/*` to the services, so there is one port and no CORS |
 | `datadog-agent` | none | APM on 8126 inside the network, container logs, and Process/Container monitoring |
@@ -33,13 +38,13 @@ runtime telemetry.
 
 ## Telemetry and the zero-PII contract
 
-- `bills-pay`, `wallet-transfer` and `partner-gateway` load `dd-trace` through `NODE_OPTIONS="--require dd-trace/init"`
+- `bills-pay`, `wallet-transfer`, `partner-gateway` and `auth-service` load `dd-trace` through `NODE_OPTIONS="--require dd-trace/init"`
   with `DD_ENV=gcc-poc`, `DD_VERSION=1.0.0`, `DD_LOGS_INJECTION=true` and `DD_SERVICE=<name>`. The trace context passes
   from bills-pay and wallet-transfer into partner-gateway, so the Service Map links all three.
 - Every response writes one compact JSON completion log to stdout:
   `msg, method, path, status_code, error_code (on 4xx/5xx), dependency, duration_ms, request_id`. dd-trace adds
   `dd.trace_id`, `dd.span_id`, `dd.service` and `dd.env`. 5xx responses log at `error` and 4xx at `warn`, and the
-  monitors filter on `@status_code`.
+  gateway monitors filter on `@status_code`. The brute-force monitor filters on `@error_code:FAILED_LOGIN`.
 - `services/shared/requestIdMiddleware.js` reads `X-Request-ID` (or generates a UUIDv4), echoes it back, passes it to
   the gateway, and tags the active span with `request.id` and `dependency`.
 - Payloads carry only synthetic `biller_code` and `channel` values. `user_id`, `account_number`, `mobile_number` and
@@ -54,7 +59,7 @@ on any machine with Docker.
 ### Stage 1: application containers (no Datadog key needed)
 
 ```bash
-docker compose up -d --build bills-pay wallet-transfer partner-gateway mock-jira fault-ui
+docker compose up -d --build bills-pay wallet-transfer partner-gateway auth-service mock-jira fault-ui
 ```
 
 ```bash
@@ -62,7 +67,8 @@ node scripts/smoke.mjs
 ```
 
 Open the forwarded port **8080**. The smoke test drives every behavior through fault-ui and exits non-zero on any
-mismatch: baseline 200s, 15 × 400, the 503 storm (25 × 502), an idempotent reset, and mock-jira CRUD.
+mismatch: baseline 200s, 15 × 400, 30 × 401 brute-force logins, the 503 storm (25 × 502), an idempotent reset, and
+mock-jira CRUD.
 
 ### Stage 2: the Datadog Agent
 
@@ -103,10 +109,11 @@ bills-pay and wallet-transfer, both linked to partner-gateway.
 | # | What | Guide |
 | --- | --- | --- |
 | 1 | Log facets (`@status_code` as a measure, plus `@error_code`, `@dependency`, `@request_id`) | [workflow_setup.md §0](datadog/workflow_setup.md#0-prerequisites) |
-| 2 | 3 log monitors, with auto-investigate **off** | [datadog/monitors.json](datadog/monitors.json) |
+| 2 | 4 log monitors (3 gateway, 1 brute-force), with auto-investigate **off** | [datadog/monitors.json](datadog/monitors.json) |
 | 3 | Correlation pattern and `GCC` project | [datadog/event_correlation_spec.md](datadog/event_correlation_spec.md) |
 | 4 | Datastore `gcc_known_error_cache` | [datadog/datastore_schema.md](datadog/datastore_schema.md) |
 | 5 | HTTP connections through the runner, the workflow, and the "Upon work item creation" rule | [datadog/workflow_setup.md](datadog/workflow_setup.md) |
+| 6 | GCCOPS status `Duplicate`, its transition, the Duplicate link type, and the team owner map | [datadog/jira_sync_setup.md](datadog/jira_sync_setup.md) |
 
 To import the monitors through the API instead of **Import from JSON**, run this. It needs an application key with
 monitor write permission:
@@ -139,8 +146,8 @@ One-time setup in the GitHub repo settings:
 
 1. **Secrets and variables > Actions > Secrets**: `DD_API_KEY`, and `DD_APP_KEY` with `workflows_read` and
    `workflows_write`.
-2. **Secrets and variables > Actions > Variables**: `DD_SITE`, plus `DD_DATASTORE_ID` and the `DD_CONN_*` connection
-   IDs. The workflow files store these as `${VAR}` tokens.
+2. **Secrets and variables > Actions > Variables**: `DD_SITE`, plus `DD_DATASTORE_ID`, the `DD_CONN_*` connection
+   IDs, and `JIRA_ACCOUNT_SECURITY`. The workflow files store these as `${VAR}` tokens.
 3. **Actions > General > Workflow permissions**: enable **Allow GitHub Actions to create and approve pull requests**.
 4. Copy each existing workflow's ID from its Datadog URL into `datadog/workflows.json`, merge, and run the snapshot
    once to bring the live versions into the repo.
@@ -158,7 +165,7 @@ npm run workflows -- push [name]   # repo -> live; creates the workflow when its
 Before each rehearsal, select **Clear Local Tickets** in fault-ui. To make Run #1 a cache miss again, delete the
 Datastore item (see [datastore_schema.md](datadog/datastore_schema.md#reset-the-demo)).
 
-1. **Phase 1 local smoke test (no `DD_API_KEY`).** Start the 5 app containers and run `node scripts/smoke.mjs`. It
+1. **Phase 1 local smoke test (no `DD_API_KEY`).** Start the 6 app containers and run `node scripts/smoke.mjs`. It
    should end with `PASS`. In fault-ui, check baseline 200s, 400 user errors, the 503 storm, **Manual Reset Gateway**,
    and the ticket table.
 2. **Multi-service telemetry.** With the agent running and baseline traffic on, the APM Service Map shows the 3
@@ -176,10 +183,14 @@ Datastore item (see [datastore_schema.md](datadog/datastore_schema.md#reset-the-
    heal. Trigger the storm again. **Work Item #2** opens and the workflow hits the cache. Bits AI is skipped, so 0
    credits are used. A new ticket with `rca_source: datadog_datastore_cache` appears and becomes Resolved, the gateway
    heals immediately, and `hit_count` becomes 2.
+6. **Brute-force login goes to the security team.** Select **Simulate Brute-force Login (30x 401)**. The brute-force
+   monitor goes **RED** and opens a separate Work Item, `auth-service outage in gcc-poc`. The self-heal run ends at
+   `Is_gateway_outage`: no Bits Investigation, no gateway reset, and no mock-jira ticket. The GCCOPS bug is assigned to
+   `JIRA_ACCOUNT_SECURITY` with the `security` label. After the monitor recovers, the bug gets a comment and stays open.
 
 ## Local development without Docker
 
-Use this when Docker is not available. It runs the same five services as Node processes on localhost. dd-trace still
+Use this when Docker is not available. It runs the same six services as Node processes on localhost. dd-trace still
 loads and injects trace IDs into the logs, and it drops spans because no agent is listening.
 
 ```bash
@@ -203,15 +214,15 @@ npm run local:stop
 ```
 
 `npm run smoke` with `LOG_DIR` set also checks the logs. Every line must be JSON, and every completion log must carry
-`status_code`, `dependency`, `request_id` and `error_code` (on errors). The three traced services must also carry
-`dd.trace_id`, and no log may contain a PII field name. `npm run check` checks what cannot run without Docker or a
+`status_code`, `dependency`, `request_id` and `error_code` (on errors). The four traced services must also carry
+`dd.trace_id`, no log may contain a PII field name, and auth-service logs may not contain credentials. `npm run check` checks what cannot run without Docker or a
 Datadog org: the Compose topology, every Dockerfile `COPY` source inside its build context, the devcontainer, the
 runner allowlist, and the structure of the Datadog artifacts.
 
 ## Repository layout
 
 ```text
-docker-compose.yml        5 app containers + datadog-agent + private action runner (profile runner)
+docker-compose.yml        6 app containers + datadog-agent + private action runner (profile runner)
 .env.example              DD_API_KEY, DD_SITE, DD_APP_KEY and workflow IDs for scripts/workflows.mjs
 .github/workflows/        Datadog workflow deploy (on merge) and daily snapshot
 .devcontainer/            Codespaces: Node 20 + Docker-in-Docker, port 8080
@@ -227,6 +238,6 @@ scripts/                  run-local.sh, smoke.mjs, check-static.mjs, workflows.m
 
 ## Out of scope
 
-There is no consumer wallet UI, login, real database or real payment integration. The demo has no code-fix or PR
+There is no consumer wallet UI, real login (auth-service only checks one demo password), real database or real payment integration. The demo has no code-fix or PR
 scenarios and no GitHub linking. It uses no live Jira, has no L3 escalation, and adds no artificial delay before
 remediation.

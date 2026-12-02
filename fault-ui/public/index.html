@@ -83,6 +83,10 @@
         <p>Calls bills-pay /pay-bill/invalid 15 times. Logged and traced, never alerted.</p>
       </div>
       <div class="control">
+        <button class="danger" id="brute-force">Simulate Brute-force Login (30x 401)</button>
+        <p>Fires 30 bad logins at auth-service. Alerts the security monitor and opens its own work item. No self-heal runs.</p>
+      </div>
+      <div class="control">
         <div class="row">
           <button class="go" id="reset">Manual Reset Gateway</button>
           <button id="clear">Clear Local Tickets</button>
@@ -192,6 +196,12 @@ $('storm').onclick = (e) => busy(e.target, async () => {
 $('user-errors').onclick = (e) => busy(e.target, async () => {
   const results = await Promise.all(Array.from({ length: 15 }, () => call('bills-pay', '/pay-bill/invalid', { method: 'POST', body: { biller_code: 'GLOBE', channel: 'app' } })));
   log(`User errors fired 15 requests: ${tally(results)}`, 'warn');
+});
+
+// Brute-force login
+$('brute-force').onclick = (e) => busy(e.target, async () => {
+  const results = await Promise.all(Array.from({ length: 30 }, () => call('auth-service', '/login', { method: 'POST', body: { username: 'demo', password: 'wrong' } })));
+  log(`Brute-force fired 30 logins: ${tally(results)}`, 'bad');
 });
 
 $('reset').onclick = (e) => busy(e.target, async () => {

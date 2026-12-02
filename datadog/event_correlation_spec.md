@@ -11,8 +11,9 @@ what keeps Bits Investigation to one run per outage.
 
 ## Prerequisites
 
-- The three monitors in [`monitors.json`](monitors.json) exist and carry the tags `env:gcc-poc`, `domain:payments`,
-  `dependency:partner-gateway`.
+- The four monitors in [`monitors.json`](monitors.json) exist. The three gateway monitors carry `env:gcc-poc`,
+  `domain:payments` and `dependency:partner-gateway`. The brute-force monitor carries `env:gcc-poc`, `domain:security`
+  and `dependency:auth-service`.
 - A Work Management project with key **`GCC`** exists. To create it, open **Work Management > All Projects > New Project**
   and set Name `GCC Command Center` and Key `GCC`.
 - At least one storm has run since the monitors were created. Grouping tags must exist as event facets, and the first
@@ -32,7 +33,7 @@ the form.
    | Field | Value |
    | --- | --- |
    | Event source | **Monitor Alert** |
-   | Filter by these events or tags | `env:gcc-poc domain:payments` |
+   | Filter by these events or tags | `env:gcc-poc (domain:payments OR domain:security)` |
    | Add grouping tags | `env`, `dependency` |
    | Customize work item title | `{{tag.dependency}} outage in {{tag.env}}` (optional) |
 
@@ -58,15 +59,19 @@ work items, and the next matching alert starts a new one.
 
 ## Why each setting matters
 
-- **Grouping on `env` + `dependency`.** All three monitors share `env:gcc-poc` and `dependency:partner-gateway`, so they
-  fall into one group. A future outage of a different dependency gets its own Work Item.
+- **Grouping on `env` + `dependency`.** All three gateway monitors share `env:gcc-poc` and `dependency:partner-gateway`,
+  so they fall into one group. The brute-force monitor has `dependency:auth-service`, so it gets its own Work Item even
+  when both fire at once. That separate Work Item is what lets `gcc-jira-sync` give it to the security team.
+- **Filter on `domain:payments OR domain:security`.** The filter was `env:gcc-poc domain:payments` before the
+  brute-force monitor existed. Editing a pattern stops its open work items, so change it between demo runs.
 - **Extend dedupe until all alerts resolve.** Baseline traffic keeps failing until the reset. With this setting on, a
   late alert from the same outage joins the open Work Item and does not start a second one.
 - **Auto-close + new work item after auto-closure.** After the reset, all three monitors recover and the Work Item
   closes. The next outage then opens **Work Item #2**, and the workflow runs again. That second run is the cache-hit
   path in [`workflow_setup.md`](workflow_setup.md).
-- **4xx never enters the pattern.** User errors (`INVALID_BILLER_ACCOUNT`, 400) match none of the monitors, so no alert
-  is created and they never reach Event Management.
+- **User 4xx never enters the pattern.** User errors (`INVALID_BILLER_ACCOUNT`, 400) match none of the monitors, so no
+  alert is created and they never reach Event Management. The 401 `FAILED_LOGIN` burst does enter, on purpose: the
+  brute-force monitor counts it.
 
 ## Expected behavior
 
@@ -76,6 +81,7 @@ work items, and the next matching alert starts a new one.
 | Storm #1, monitors go RED | 1 (Open) |
 | Reset, then about 1–2 min until the monitors recover | Work Item #1 closes automatically |
 | Wait 5 min (loop-guard cooldown), then storm #2 | 2 (#2 Open, #1 Closed) |
+| 30× 401 brute-force logins | 1 more, titled `auth-service outage in gcc-poc`, separate from any gateway Work Item |
 
 ## Check it
 
