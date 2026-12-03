@@ -32,7 +32,7 @@ for (const [name, port] of Object.entries(APPS)) {
   expect(String(s.environment.PORT) === String(port), `${name} PORT=${port}`);
   expect(!s.ports, `${name} publishes no host port (only fault-ui does)`);
   const pkg = JSON.parse(read(`services/${name}/package.json`));
-  expect(pkg.dependencies.pino && !pkg.dependencies['dd-trace'], `${name} package.json has pino and no dd-trace`);
+  expect(pkg.dependencies.pino, `${name} package.json has pino`);
 }
 for (const name of ['bills-pay', 'wallet-transfer']) {
   expect(svc[name].environment.PARTNER_GATEWAY_URL === 'http://partner-gateway:8003', `${name} PARTNER_GATEWAY_URL`);

@@ -19,7 +19,7 @@ services:
       PARTNER_GATEWAY_URL: http://partner-gateway:8003
     healthcheck:
       <<: *node-healthcheck
-      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8001/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8001/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
   wallet-transfer:
@@ -32,7 +32,7 @@ services:
       PARTNER_GATEWAY_URL: http://partner-gateway:8003
     healthcheck:
       <<: *node-healthcheck
-      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8002/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8002/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
   partner-gateway:
@@ -45,7 +45,7 @@ services:
     # /health answers 503 in fault mode, so the container turns unhealthy during an outage.
     healthcheck:
       <<: *node-healthcheck
-      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8003/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8003/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
   auth-service:
@@ -57,7 +57,7 @@ services:
       PORT: "8005"
     healthcheck:
       <<: *node-healthcheck
-      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8005/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8005/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
   mock-jira:
@@ -69,7 +69,7 @@ services:
       PORT: "8004"
     healthcheck:
       <<: *node-healthcheck
-      test: ["CMD-SHELL", "NODE_OPTIONS= node -e \"fetch('http://localhost:8004/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8004/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))\""]
     restart: unless-stopped
 
   fault-ui:

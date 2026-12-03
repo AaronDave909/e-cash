@@ -9,8 +9,7 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 // - binds request_id to a per-request pino child logger (req.log)
 // - emits exactly one structured completion log per response
 // Handlers report outcome through res.locals.error_code and res.locals.dependency.
-// tracer is optional. When a caller passes one, the active span is tagged.
-function requestIdMiddleware({ tracer = null, logger, dependency }) {
+function requestIdMiddleware({ logger, dependency }) {
   return function requestId(req, res, next) {
     const incoming = req.get('X-Request-ID');
     const requestId = incoming && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
@@ -21,19 +20,9 @@ function requestIdMiddleware({ tracer = null, logger, dependency }) {
     res.locals.dependency = dependency;
     res.set('X-Request-ID', requestId);
 
-    const span = tracer && tracer.scope().active();
-    if (span) {
-      span.setTag('request.id', requestId);
-      span.setTag('dependency', dependency);
-    }
-
     res.on('finish', () => {
       const status = res.statusCode;
       const errorCode = res.locals.error_code;
-      if (span) {
-        span.setTag('dependency', res.locals.dependency);
-        if (errorCode) span.setTag('error_code', errorCode);
-      }
       const entry = {
         msg: 'request_completed',
         method: req.method,

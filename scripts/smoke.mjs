@@ -99,19 +99,19 @@ expect(after.every((r) => r.status === 200), 'traffic 200 after reset', statuses
 
 step('mock-jira ticket CRUD');
 const fp = 'partner-gateway:503_POOL_EXHAUSTED';
-const t1 = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'partner-gateway 503 pool exhausted', rca_source: 'bits_ai', rca_summary: 'Connection pool exhausted at partner-gateway.' } });
+const t1 = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'partner-gateway 503 pool exhausted', rca_source: 'investigated', rca_summary: 'Connection pool exhausted at partner-gateway.' } });
 expect(t1.status === 201 && t1.data.id === 'GCC-1' && t1.data.status === 'Open' && t1.data.duplicate_count === 0, 'create GCC-1', t1);
-const dup = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'again', rca_source: 'bits_ai' } });
+const dup = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'again', rca_source: 'investigated' } });
 expect(dup.status === 200 && dup.data.id === 'GCC-1' && dup.data.duplicate_count === 1, 'duplicate POST bumps duplicate_count', dup);
 const resolved = await call('/api/mock-jira/tickets/GCC-1', { method: 'PATCH', body: { status: 'Resolved', resolution_note: 'reset via runner' } });
 expect(resolved.status === 200 && resolved.data.status === 'Resolved' && resolved.data.resolved_at && resolved.data.resolution_notes.length === 1, 'resolve GCC-1', resolved);
-const t2 = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'repeat outage', rca_source: 'datadog_datastore_cache', rca_summary: 'cached' } });
+const t2 = await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'repeat outage', rca_source: 'cached', rca_summary: 'cached' } });
 expect(t2.status === 201 && t2.data.id === 'GCC-2', 'a resolved ticket does not absorb a new outage', t2);
 const bump = await call('/api/mock-jira/tickets/GCC-2', { method: 'PATCH', body: { increment_duplicate: true } });
 expect(bump.status === 200 && bump.data.duplicate_count === 1, 'PATCH increment_duplicate', bump);
 const list = await call('/api/mock-jira/tickets');
 expect(list.status === 200 && list.data.map((t) => t.id).join() === 'GCC-2,GCC-1', 'GET lists newest first', list.data);
-expect(list.data.map((t) => t.rca_source).join() === 'datadog_datastore_cache,bits_ai', 'rca_source kept per ticket');
+expect(list.data.map((t) => t.rca_source).join() === 'cached,investigated', 'rca_source kept per ticket');
 expect((await call('/api/mock-jira/tickets', { method: 'POST', body: { fingerprint: fp, title: 'x', rca_source: 'guess' } })).status === 400, 'bad rca_source is 400');
 expect((await call('/api/mock-jira/tickets/GCC-99', { method: 'PATCH', body: { status: 'Resolved' } })).status === 404, 'unknown ticket is 404');
 const cleared = await call('/api/mock-jira/tickets', { method: 'DELETE' });

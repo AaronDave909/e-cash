@@ -8,7 +8,7 @@ const { requestIdMiddleware } = require('../shared/requestIdMiddleware');
 const SERVICE = 'mock-jira';
 const PORT = Number(process.env.PORT || 8004);
 const STATUSES = ['Open', 'Resolved'];
-const RCA_SOURCES = ['bits_ai', 'datadog_datastore_cache'];
+const RCA_SOURCES = ['investigated', 'cached'];
 
 const logger = createLogger(pino, SERVICE);
 const app = express();

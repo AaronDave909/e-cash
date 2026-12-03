@@ -4,7 +4,7 @@ const express = require('express');
 const pino = require('pino');
 const { createLogger } = require('../shared/logger');
 const { requestIdMiddleware } = require('../shared/requestIdMiddleware');
-const { settle } = require('../shared/upstream');
+const { settle, respondToSettle } = require('../shared/upstream');
 
 const SERVICE = 'wallet-transfer';
 const PORT = Number(process.env.PORT || 8002);
@@ -24,12 +24,7 @@ app.post('/transfer', async (req, res) => {
     body: { channel, source: SERVICE },
     timeoutMs: UPSTREAM_TIMEOUT_MS,
   });
-  if (result.status !== 200) res.locals.error_code = result.body.error_code;
-  res.status(result.status).json(
-    result.status === 200
-      ? { status: 'settled', channel, request_id: req.id }
-      : { status: 'failed', ...result.body, request_id: req.id },
-  );
+  respondToSettle(res, req.id, result, { status: 'settled', channel });
 });
 
 app.get('/health', (req, res) => res.json({ status: 'ok', service: SERVICE }));
