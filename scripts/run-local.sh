@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Phase 1 without Docker: run the 6 app services as Node processes on localhost.
-# dd-trace still loads (NODE_OPTIONS) and injects trace ids into logs; with no agent listening
-# it simply drops its payloads. Logs go to .local/logs/<service>.log.
+# Run the 6 app services as Node processes on localhost.
+# Logs go to .local/logs/<service>.log.
 #   scripts/run-local.sh start | stop | status
 set -euo pipefail
 
@@ -22,11 +21,6 @@ start_one() {
     WALLET_TRANSFER_URL=http://localhost:8002
     MOCK_JIRA_URL=http://localhost:8004
     AUTH_SERVICE_URL=http://localhost:8005)
-  if [ "$name" != fault-ui ] && [ "$name" != mock-jira ]; then
-    env+=(NODE_OPTIONS="--require dd-trace/init" DD_SERVICE="$name" DD_ENV=gcc-poc DD_VERSION=1.0.0
-      DD_LOGS_INJECTION=true DD_TRACE_AGENT_URL="${DD_TRACE_AGENT_URL:-http://localhost:8126}"
-      DD_TRACE_STARTUP_LOGS=false DD_INSTRUMENTATION_TELEMETRY_ENABLED=false)
-  fi
   local entry_file; entry_file="$([ "$name" = fault-ui ] && echo server.js || echo index.js)"
   # `&` must background only the env/nohup/node exec chain, so $! is node's own pid.
   # (`cd x && cmd &` would background a wrapper subshell and record its pid instead.)

@@ -1,7 +1,3 @@
 {
-  "plugins": {
-    "datadog": {
-      "enabled": true
-    }
-  }
+  "plugins": {}
 }

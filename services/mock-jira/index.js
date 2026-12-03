@@ -13,7 +13,7 @@ const RCA_SOURCES = ['bits_ai', 'datadog_datastore_cache'];
 const logger = createLogger(pino, SERVICE);
 const app = express();
 app.use(express.json());
-app.use(requestIdMiddleware({ tracer: null, logger, dependency: 'none' }));
+app.use(requestIdMiddleware({ logger, dependency: 'none' }));
 
 // In-memory only. Newest first, so GET returns the array as is.
 let tickets = [];

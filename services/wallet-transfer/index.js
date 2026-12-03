@@ -1,6 +1,5 @@
 'use strict';
 
-const tracer = require('dd-trace');
 const express = require('express');
 const pino = require('pino');
 const { createLogger } = require('../shared/logger');
@@ -15,7 +14,7 @@ const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 2000);
 const logger = createLogger(pino, SERVICE);
 const app = express();
 app.use(express.json());
-app.use(requestIdMiddleware({ tracer, logger, dependency: 'partner-gateway' }));
+app.use(requestIdMiddleware({ logger, dependency: 'partner-gateway' }));
 
 app.post('/transfer', async (req, res) => {
   const { channel = 'app' } = req.body || {};

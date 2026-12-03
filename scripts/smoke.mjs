@@ -135,10 +135,6 @@ if (LOG_DIR) {
       if (e.status_code >= 400 && !e.error_code) fail(`${service} error log missing error_code`, e);
     }
     checks++;
-    if (service !== 'mock-jira') {
-      expect(done.every((e) => e.dd && e.dd.trace_id && e.dd.span_id && e.dd.service === service && e.dd.env === 'gcc-poc'),
-        `${service} completion logs carry dd.trace_id/span_id/service/env`, done.find((e) => !(e.dd && e.dd.trace_id)));
-    }
     const leaked = lines.filter((l) => PII.some((k) => l.includes(`"${k}"`)));
     expect(leaked.length === 0, `${service} logs contain no PII field names`, leaked.slice(0, 3));
   }

@@ -1,6 +1,5 @@
 'use strict';
 
-const tracer = require('dd-trace');
 const express = require('express');
 const pino = require('pino');
 const { createLogger } = require('../shared/logger');
@@ -13,7 +12,7 @@ const FAULT = { error_code: '503_POOL_EXHAUSTED', dependency: 'partner-gateway' 
 const logger = createLogger(pino, SERVICE);
 const app = express();
 app.use(express.json());
-app.use(requestIdMiddleware({ tracer, logger, dependency: 'partner-gateway' }));
+app.use(requestIdMiddleware({ logger, dependency: 'partner-gateway' }));
 
 // The whole fault model: one flag. /admin/fault sets it, /admin/reset clears it.
 // Both are idempotent: calling either twice ends in the same state with the same answer.

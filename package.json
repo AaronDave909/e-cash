@@ -2,13 +2,12 @@
   "name": "gcc-aiops-poc",
   "version": "1.0.0",
   "private": true,
-  "description": "Datadog AIOps POC: 3 linked Express services, mock-jira and a fault control panel.",
+  "description": "E-cash POC: linked Express services, mock-jira and a fault control panel.",
   "scripts": {
     "local:start": "scripts/run-local.sh start",
     "local:stop": "scripts/run-local.sh stop",
     "smoke": "node scripts/smoke.mjs",
-    "check": "node scripts/check-static.mjs",
-    "workflows": "node scripts/workflows.mjs"
+    "check": "node scripts/check-static.mjs"
   },
   "devDependencies": { "yaml": "^2.6.1" }
 }

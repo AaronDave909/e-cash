@@ -80,18 +80,18 @@
       </div>
       <div class="control">
         <button class="warn" id="user-errors">Simulate Normal User Errors (15x 400)</button>
-        <p>Calls bills-pay /pay-bill/invalid 15 times. Logged and traced, never alerted.</p>
+        <p>Calls bills-pay /pay-bill/invalid 15 times. Each one is a 400, and the gateway stays healthy.</p>
       </div>
       <div class="control">
         <button class="danger" id="brute-force">Simulate Brute-force Login (30x 401)</button>
-        <p>Fires 30 bad logins at auth-service. Alerts the security monitor and opens its own work item. No self-heal runs.</p>
+        <p>Fires 30 bad logins at auth-service. Each one is a 401 FAILED_LOGIN. The gateway is not reset.</p>
       </div>
       <div class="control">
         <div class="row">
           <button class="go" id="reset">Manual Reset Gateway</button>
           <button id="clear">Clear Local Tickets</button>
         </div>
-        <p>Reset is the same idempotent call the Private Action Runner makes.</p>
+        <p>Reset is idempotent: calling it again leaves the gateway healthy.</p>
       </div>
     </div>
   </section>
@@ -226,7 +226,7 @@ async function refreshTickets() {
   const body = $('tickets');
   if (r.status !== 200) { body.innerHTML = `<tr><td colspan="8" class="empty">mock-jira unreachable (${r.status})</td></tr>`; return; }
   $('feed-age').textContent = `· updated ${new Date().toLocaleTimeString()}`;
-  if (!r.data.length) { body.innerHTML = '<tr><td colspan="8" class="empty">No tickets yet. Datadog Workflow Automation creates them through the Private Action Runner.</td></tr>'; return; }
+  if (!r.data.length) { body.innerHTML = '<tr><td colspan="8" class="empty">No tickets yet.</td></tr>'; return; }
   body.replaceChildren(...r.data.map((t) => {
     const tr = document.createElement('tr');
     tr.append(cell(t.id, 'mono'), pillCell(t.status), pillCell(t.rca_source), cell(String(t.duplicate_count), 'mono'),

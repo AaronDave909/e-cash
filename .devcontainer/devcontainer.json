@@ -8,6 +8,5 @@
   "portsAttributes": {
     "8080": { "label": "fault-ui", "onAutoForward": "openBrowser" }
   },
-  "postCreateCommand": "[ -f .env ] || cp .env.example .env",
   "hostRequirements": { "cpus": 2, "memory": "4gb" }
 }

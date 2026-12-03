@@ -1,6 +1,5 @@
 'use strict';
 
-const tracer = require('dd-trace');
 const express = require('express');
 const pino = require('pino');
 const { createLogger } = require('../shared/logger');
@@ -13,7 +12,7 @@ const DEMO_PASSWORD = process.env.AUTH_DEMO_PASSWORD || 'demo-pass';
 const logger = createLogger(pino, SERVICE);
 const app = express();
 app.use(express.json());
-app.use(requestIdMiddleware({ tracer, logger, dependency: 'auth-service' }));
+app.use(requestIdMiddleware({ logger, dependency: 'auth-service' }));
 
 // Credentials never reach a log line: the completion log only carries status and error_code.
 app.post('/login', (req, res) => {
