@@ -1,6 +1,6 @@
 {
   "name": "gcc-jira-sync",
-  "description": "Mirrors GCC work items to Jira Cloud project GCCOPS: creates a Bug when the work item opens, assigned to the team that owns its dependency (partner-gateway to servers, auth-service to security). Security bugs only get a comment on close and stay open. For the rest it adds the root cause from gcc_known_error_cache. The first occurrence of a fingerprint moves to Done when the work item closes. A later occurrence moves to Duplicate and links to the original bug when the cache already has the root cause and an older GCCOPS bug exists for the same fingerprint. Runs beside gcc-known-error-self-heal and does not touch mock-jira.",
+  "description": "Mirrors each GCC work item to a GCCOPS bug. partner-gateway goes to servers and closes as Done or Duplicate. auth-service goes to security and stays open.",
   "tags": [
     "env:gcc-poc"
   ],
@@ -495,6 +495,9 @@
       {
         "name": "Get_transitions",
         "actionId": "com.datadoghq.http.request",
+        "readinessGate": {
+          "thresholdType": "ANY"
+        },
         "parameters": [
           {
             "name": "verb",

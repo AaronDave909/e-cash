@@ -1,5 +1,5 @@
 {
-  "description": "Runs once per GCC work item. Only partner-gateway:503_POOL_EXHAUSTED is healed: any other fingerprint ends at Is_gateway_outage with no Bits investigation, no reset and no mock-jira ticket. Uses the cached RCA from gcc_known_error_cache when present, and stops during the 5-minute post-reset cooldown.",
+  "description": "Runs once per GCC work item. Heals only partner-gateway:503_POOL_EXHAUSTED. Any other fingerprint stops at Is_gateway_outage. Uses the cached RCA when present, and stops during the 5-minute cooldown.",
   "name": "gcc-known-error-self-heal",
   "spec": {
     "connectionEnvs": [
